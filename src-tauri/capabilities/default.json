@@ -1,0 +1,1 @@
+{"identifier":"local","description":"Local dashboard and companion; no shell or unrestricted filesystem plugin.","windows":["main","pet"],"permissions":["core:default","core:window:allow-start-dragging"]}
