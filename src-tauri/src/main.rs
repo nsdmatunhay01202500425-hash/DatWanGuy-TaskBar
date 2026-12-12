@@ -16,7 +16,38 @@ fn open_main(app:&tauri::AppHandle){if let Some(w)=app.get_webview_window("main"
 fn stop(rt:&Runtime)->Result<(),String>{if let Some(mut p)=rt.speech.lock().map_err(err)?.take(){let _=p.kill();let _=p.wait();}Ok(())}
 #[tauri::command] fn stop_speech(rt:State<Runtime>)->Result<(),String>{stop(&rt)}
 #[tauri::command] fn speak(rt:State<Runtime>,text:String,rate:i32,volume:u32)->Result<(),String>{
- #[cfg(target_os="windows")] {use std::os::windows::process::CommandExt;use std::process::{Command,Stdio};let mut slot=rt.speech.lock().map_err(err)?;if let Some(mut old)=slot.take(){let _=old.kill();let _=old.wait();}let msg:String=text.chars().take(1800).collect();if msg.trim().is_empty(){return Ok(())}let p=Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command","Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate=[int]$env:DW_RATE; $s.Volume=[int]$env:DW_VOLUME; $s.Speak($env:DW_TEXT); $s.Dispose()"]).env("DW_TEXT",msg).env("DW_RATE",rate.clamp(-5,5).to_string()).env("DW_VOLUME",volume.min(100).to_string()).creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(err)?;*slot=Some(p);Ok(())}
+ #[cfg(target_os="windows")] {use std::os::windows::process::CommandExt;use std::process::{Command,Stdio};let mut slot=rt.speech.lock().map_err(err)?;if let Some(mut old)=slot.take(){let _=old.kill();let _=old.wait();}let msg:String=text.chars().take(1800).collect();if msg.trim().is_empty(){return Ok(())}let p=Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command",r#"$ErrorActionPreference = 'Stop'
+$region = $env:DATWANGUY_SPEECH_REGION
+$key = $env:DATWANGUY_SPEECH_KEY
+if ($key -and $region -cmatch '^[a-z0-9]{2,32}]).env("DW_TEXT",msg).env("DW_RATE",rate.clamp(-5,5).to_string()).env("DW_VOLUME",volume.min(100).to_string()).creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(err)?;*slot=Some(p);Ok(())}
+ #[cfg(not(target_os="windows"))] {let _=(rt,text,rate,volume);Err("Native speech is Windows-only".into())}
+}
+#[tauri::command] fn exit_app(app:tauri::AppHandle,rt:State<Runtime>){let _=stop(&rt);app.exit(0);}
+fn main(){tauri::Builder::default().manage(Runtime{io:Mutex::new(()),speech:Mutex::new(None)}).invoke_handler(tauri::generate_handler![load_state,save_state,open_dashboard,pet_action,place_pet,pet_visible,speak,stop_speech,exit_app]).setup(|app|{use tauri::menu::{Menu,MenuItem};use tauri::tray::TrayIconBuilder;let open=MenuItem::with_id(app,"open","Open DatWanGuy",true,None::<&str>)?;let show=MenuItem::with_id(app,"show","Show Mob",true,None::<&str>)?;let hide=MenuItem::with_id(app,"hide","Hide Mob",true,None::<&str>)?;let quit=MenuItem::with_id(app,"quit","Exit",true,None::<&str>)?;let menu=Menu::with_items(app,&[&open,&show,&hide,&quit])?;let mut tray=TrayIconBuilder::new().menu(&menu).tooltip("DatWanGuy").on_menu_event(|app,e|match e.id.as_ref(){"open"=>open_main(app),"show"=>{if let Some(w)=app.get_webview_window("pet"){let _=w.show();let _=app.emit_to("pet","tray-visibility",true);}},"hide"=>{if let Some(w)=app.get_webview_window("pet"){let _=app.emit_to("pet","tray-visibility",false);let _=w.hide();}},"quit"=>{let _=stop(&app.state::<Runtime>());app.exit(0);},_=>{}});if let Some(icon)=app.default_window_icon(){tray=tray.icon(icon.clone());}tray.build(app)?;Ok(())}).on_window_event(|w,e|{if let WindowEvent::CloseRequested{api,..}=e{api.prevent_close();let _=w.hide();}}).run(tauri::generate_context!()).expect("DatWanGuy startup failed");}
+) {
+    $voice = $env:DATWANGUY_SPEECH_VOICE
+    if ($voice -notin @('en-US-BrandonNeural','en-US-AndrewNeural','en-US-BrianNeural','en-US-GuyNeural')) { $voice = 'en-US-BrandonNeural' }
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $text = [Security.SecurityElement]::Escape($env:DW_TEXT)
+        $rate = ([int]$env:DW_RATE * 10).ToString([Globalization.CultureInfo]::InvariantCulture) + '%'
+        if (-not $rate.StartsWith('-')) { $rate = '+' + $rate }
+        $volume = [int]$env:DW_VOLUME
+        $ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><voice name='$voice'><prosody rate='$rate' pitch='+5%' volume='$volume'>$text</prosody></voice></speak>"
+        $headers = @{'Ocp-Apim-Subscription-Key'=$key; 'X-Microsoft-OutputFormat'='riff-24khz-16bit-mono-pcm'}
+        $response = Invoke-WebRequest -UseBasicParsing -Uri "https://$region.tts.speech.microsoft.com/cognitiveservices/v1" -Method Post -Headers $headers -UserAgent 'DatWanGuy' -ContentType 'application/ssml+xml' -Body ([Text.Encoding]::UTF8.GetBytes($ssml)) -TimeoutSec 15 -MaximumRedirection 0
+        $stream = $response.RawContentStream
+        $stream.Position = 0
+        $player = [System.Media.SoundPlayer]::new($stream)
+        try { $player.PlaySync() } finally { $player.Dispose(); $stream.Dispose() }
+        exit 0
+    } catch {
+        # Fall back to offline speech, with no retries or paid provider.
+    }
+}
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+try { $s.Rate=[int]$env:DW_RATE; $s.Volume=[int]$env:DW_VOLUME; $s.Speak($env:DW_TEXT) } finally { $s.Dispose() }"#]).env("DW_TEXT",msg).env("DW_RATE",rate.clamp(-5,5).to_string()).env("DW_VOLUME",volume.min(100).to_string()).creation_flags(0x08000000).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(err)?;*slot=Some(p);Ok(())}
  #[cfg(not(target_os="windows"))] {let _=(rt,text,rate,volume);Err("Native speech is Windows-only".into())}
 }
 #[tauri::command] fn exit_app(app:tauri::AppHandle,rt:State<Runtime>){let _=stop(&rt);app.exit(0);}

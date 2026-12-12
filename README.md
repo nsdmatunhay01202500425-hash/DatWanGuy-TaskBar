@@ -40,3 +40,20 @@ Tauri uses the system WebView2 runtime; no bundled Chromium, React, server or Py
 `ui/` dashboard, animation renderer, bridge, deterministic rules, AI and cloud adapters, DOCX parser. `src-tauri/` native shell and Windows TTS. `supabase/` optional schema. Run `npm test` for deterministic unit tests (Node 20+). `tests/browser_smoke.py` optional Playwright integration test; browser navigation was blocked by the authoring environment, so do not treat it as passed. Native build, live AI, Supabase and audible playback need Windows/device verification.
 
 Character art is fan artwork based on Mob Psycho 100. This is intended for personal use; review rights before distributing commercially.
+
+
+## Natural neural voice (optional, Windows)
+
+Mob can use Azure Speech standard neural voices for more natural speech. No additional package, local AI model or persistent voice server is required. One speech process runs on demand; the original Windows system voice remains the fallback if the network or API is unavailable. This feature is opt-in: speech text (including spoken task titles and budget information) is sent to Microsoft only when you configure a key and region. Use an F0 Speech resource; do not enable paid tiers. Never commit your key or share it in chat.
+
+1. Create a Speech resource at https://portal.azure.com/ and select the Free F0 tier. Copy the key and resource region from Keys and Endpoint.
+2. Exit DatWanGuy from its tray, open PowerShell in the repository folder and set the following variables for this session:
+
+```powershell
+$env:DATWANGUY_SPEECH_KEY = Read-Host "Azure Speech key"
+$env:DATWANGUY_SPEECH_REGION = Read-Host "Azure region (example: southeastasia)"
+$env:DATWANGUY_SPEECH_VOICE = "en-US-BrandonNeural"
+npm run dev
+```
+
+The key is inherited from the launching process, not written into the app state or repository. These settings disappear when the PowerShell session closes. Test under Settings > Test voice. Other supported standard voices: en-US-AndrewNeural, en-US-BrianNeural, en-US-GuyNeural. To revert to offline mode, exit the app and remove the key with `Remove-Item Env:DATWANGUY_SPEECH_KEY`, then launch again. Azure F0 quota and regional availability are subject to Microsoft terms. The app does not verify the account pricing tier. Native playback and live Azure integration must be tested on Windows.
