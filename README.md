@@ -1,6 +1,6 @@
 # DatWanGuy 0.1.0 — Windows desktop companion
 
-First implementation, not a precompiled Windows executable. The approved Mob artwork and ten articulated canvas activities are reused from the earlier prototype. Mob can remind you about unfinished tasks while walking, plus daily expense check-ins. Voice is enabled by default using Windows System.Speech (SAPI), not a cloned anime voice. No paid service is required for offline commands.
+First implementation, not a precompiled Windows executable. The approved Mob artwork and ten articulated canvas activities are reused from the earlier prototype. Mob can remind you about unfinished tasks while walking, plus daily expense check-ins. Voice is enabled by default using local Kokoro when installed, or Windows System.Speech (SAPI) otherwise; neither is a cloned anime voice. No paid service is required for offline commands.
 
 ## Run on Windows
 1. Extract the ZIP to an ordinary folder (not inside the ZIP viewer).
@@ -34,7 +34,7 @@ This first build intentionally runs offline before cloud configuration. It uses 
 4. Live connection/RLS behavior has not been tested without your actual project credentials. Test with two accounts before distributing.
 
 ## Efficiency choices
-Tauri uses the system WebView2 runtime; no bundled Chromium, React, server or Python process for the native app. Two small webviews (dashboard and overlay) share one Rust process. Dashboard has no animation loop. The companion draws a single small canvas at ~10 fps in peek mode and ~24 fps roaming; hidden canvas rendering is skipped, and position IPC is limited to about 12 Hz and only when coordinates change. Tasks/settings/check-in subset is sent to the pet, not full documents or conversation history. Reminder checks are every 30 seconds, no AI polling. One short-lived system speech process at a time; no wake-word service. Local data file writes on changes, chat capped at 200 messages, DOCX text capped at 60k chars, file limit 12 MB, native JSON limit 8 MB. Music streams one selected local file. RAM/CPU usage has not been measured on Windows; test in Task Manager with peek, roaming, playback and AI workloads separately. WebView2 itself uses memory and Ollama may use several GB during inference.
+Tauri uses the system WebView2 runtime; no bundled Chromium, React, server or persistent Python process for the native app. Two small webviews (dashboard and overlay) share one Rust process. Dashboard has no animation loop. The companion draws a single small canvas at ~10 fps in peek mode and ~24 fps roaming; hidden canvas rendering is skipped, and position IPC is limited to about 12 Hz and only when coordinates change. Tasks/settings/check-in subset is sent to the pet, not full documents or conversation history. Reminder checks are every 30 seconds, no AI polling. One short-lived Kokoro or system speech process at a time; no wake-word service. Local data file writes on changes, chat capped at 200 messages, DOCX text capped at 60k chars, file limit 12 MB, native JSON limit 8 MB. Music streams one selected local file. RAM/CPU usage has not been measured on Windows; test in Task Manager with peek, roaming, playback and AI workloads separately. WebView2 itself uses memory and Ollama may use several GB during inference.
 
 ## Code and testing
 `ui/` dashboard, animation renderer, bridge, deterministic rules, AI and cloud adapters, DOCX parser. `src-tauri/` native shell and Windows TTS. `supabase/` optional schema. Run `npm test` for deterministic unit tests (Node 20+). `tests/browser_smoke.py` optional Playwright integration test; browser navigation was blocked by the authoring environment, so do not treat it as passed. Native build, live AI, Supabase and audible playback need Windows/device verification.
@@ -42,18 +42,21 @@ Tauri uses the system WebView2 runtime; no bundled Chromium, React, server or Py
 Character art is fan artwork based on Mob Psycho 100. This is intended for personal use; review rights before distributing commercially.
 
 
-## Natural neural voice (optional, Windows)
+## Local Kokoro neural voice (optional, Windows)
 
-Mob can use Azure Speech standard neural voices for more natural speech. No additional package, local AI model or persistent voice server is required. One speech process runs on demand; the original Windows system voice remains the fallback if the network or API is unavailable. This feature is opt-in: speech text (including spoken task titles and budget information) is sent to Microsoft only when you configure a key and region. Use an F0 Speech resource; do not enable paid tiers. Never commit your key or share it in chat.
-
-1. Create a Speech resource at https://portal.azure.com/ and select the Free F0 tier. Copy the key and resource region from Keys and Endpoint.
-2. Exit DatWanGuy from its tray, open PowerShell in the repository folder and set the following variables for this session:
+No API key or cloud synthesis. Install 64-bit Python 3.12 if needed, then run the setup script from the repository root:
 
 ```powershell
-$env:DATWANGUY_SPEECH_KEY = Read-Host "Azure Speech key"
-$env:DATWANGUY_SPEECH_REGION = Read-Host "Azure region (example: southeastasia)"
-$env:DATWANGUY_SPEECH_VOICE = "en-US-BrandonNeural"
+winget install --id Python.Python.3.12 -e
+# Reopen PowerShell if Python was just installed.
+powershell -NoProfile -ExecutionPolicy Bypass -File .\SETUP_KOKORO.ps1
 npm run dev
 ```
 
-The key is inherited from the launching process, not written into the app state or repository. These settings disappear when the PowerShell session closes. Test under Settings > Test voice. Other supported standard voices: en-US-AndrewNeural, en-US-BrianNeural, en-US-GuyNeural. To revert to offline mode, exit the app and remove the key with `Remove-Item Env:DATWANGUY_SPEECH_KEY`, then launch again. Azure F0 quota and regional availability are subject to Microsoft terms. The app does not verify the account pricing tier. Native playback and live Azure integration must be tested on Windows.
+The setup installs a dedicated Python environment in %LOCALAPPDATA%\DatWanGuy\voice and downloads the official Kokoro ONNX INT8 model and voice vectors. Internet is required for this one-time setup only. A strict audible test runs before setup reports success. Kokoro runs on the CPU in a new process for each utterance, so the model is unloaded after playback and GPU memory remains available for the LLM. Only a small allowlist of generic reminders is cached locally (maximum 32 audio files); private task names, chats and financial details are never cached. Missing installation or synthesis errors fall back to Windows SAPI. Check voice/last-error.txt in the voice folder if speech sounds robotic; it contains error type only, not spoken content.
+
+Default voice: am_michael. To audition another voice for a session, set $env:DATWANGUY_KOKORO_VOICE to am_puck, am_echo, am_adam or am_fenrir before launching the app. Test under Settings > Test voice. Existing rate and volume controls still work. Exit the app completely before changing the voice or updating the helper. Run setup again after helper updates. The installed app uses the same per-user voice folder. Browser-only preview still uses Web Speech. No Azure key is used anymore. Native Windows synthesis and memory performance require device verification.
+
+## Suggested local AI for 4 GB VRAM
+
+Install Ollama from https://ollama.com/download/windows and pull qwen3:4b-instruct-2507-q4_K_M (about 2.5 GB download). Select Ollama and enter that exact model name in Settings, then Apply. For lower memory use, try qwen3:1.7b. The existing app requests keep_alive:0 to unload after each response. Check actual GPU offloading with ollama ps during generation; do not assume model file size equals VRAM. The application does not install Ollama or a language model automatically.
