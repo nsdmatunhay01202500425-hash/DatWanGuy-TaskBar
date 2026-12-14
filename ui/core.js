@@ -1,5 +1,5 @@
 export const activities=['walk','run','study','sleep','music','exercise','float','eat','watch','sit'];
-export const defaults=()=>({version:1,settings:{behave:true,size:100,frequency:45,voice:true,volume:65,rate:-1,reminders:true,quietStart:'23:00',quietEnd:'07:00',checkTime:'20:00',repeat:30,transform:true,enabled:activities.slice(),name:'Sean'},tasks:[],expenses:[],budget:5000,checkin:'',snoozeUntil:0,chat:[],library:[],memory:[],playlistNames:[]});
+export const defaults=()=>({version:1,settings:{behave:true,size:100,frequency:45,voice:true,volume:65,rate:-1,reminders:true,quietStart:'23:00',quietEnd:'07:00',checkTime:'20:00',repeat:30,transform:true,enabled:activities.slice(),name:'Sean',aiProvider:'local',aiModel:'mob-ai',aiKeepAlive:300,aiContext:2048,adaptiveMemory:false},tasks:[],expenses:[],budget:5000,checkin:'',snoozeUntil:0,chat:[],library:[],memory:[],playlistNames:[]});
 export function hydrate(raw){const d=defaults();if(!raw||raw.version!==1)return d;return {...d,...raw,settings:{...d.settings,...raw.settings}}}
 export const dateKey=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 export const id=()=>globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random().toString(36).slice(2)}`;
