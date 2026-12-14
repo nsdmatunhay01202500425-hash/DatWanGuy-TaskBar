@@ -8,6 +8,8 @@ import re
 import sys
 import textwrap
 import threading
+import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import wave
 import winsound
@@ -24,6 +26,19 @@ CACHEABLE = {
     "Expenses saved.",
     "All caught up for today.",
 }
+
+# Diagnostics contain only fixed event labels, elapsed time and process ID.
+# Never record spoken text or exception messages.
+_status = deque(maxlen=48)
+_status_lock = threading.Lock()
+_started = time.monotonic()
+def stage(event):
+    with _status_lock:
+        _status.append(f"{time.monotonic()-_started:8.2f}s pid={os.getpid()} {event}")
+        try:
+            (ROOT / "worker-status.txt").write_text("\n".join(_status)+"\n", encoding="utf-8")
+        except OSError:
+            pass
 
 def chunks(text):
     """Keep early audio short; split longer sentences on word boundaries."""
@@ -63,12 +78,14 @@ class Synthesizer:
 
     def get_engine(self):
         if self.engine is None:
+            stage('model_loading')
             factory = self.factory
             if factory is None:
                 from kokoro_onnx import Kokoro
                 factory = Kokoro
             self.engine = factory(str(self.root / "kokoro-v1.0.int8.onnx"),
                                   str(self.root / "voices-v1.0.bin"))
+            stage("model_ready")
         return self.engine
 
     def render(self, text, voice, rate, volume, cache_allowed=False):
@@ -77,10 +94,14 @@ class Synthesizer:
         cache_file = cache / (key + ".wav")
         allowed = cache_allowed and text in CACHEABLE
         if allowed and cache_file.is_file():
+            stage('cache_hit')
             return cache_file.read_bytes()
         import numpy as np
-        samples, sample_rate = self.get_engine().create(
+        engine = self.get_engine()
+        stage('synthesis_start')
+        samples, sample_rate = engine.create(
             text, voice=voice, speed=max(0.65, 1 + rate * 0.07), lang="en-us")
+        stage('synthesis_done')
         pcm = (np.clip(np.asarray(samples) * volume / 100, -1, 1) * 32767).astype("<i2")
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as out:
@@ -139,34 +160,40 @@ class Mailbox:
             self.pending = None
             self.condition.notify_all()
 
-def read_commands(mailbox):
-    # Raw pipe reads avoid buffered-stdin locks when the idle worker exits.
-    buffer = b""
+def read_commands(mailbox, stream=None):
+    # Read complete newline-delimited messages without waiting for pipe EOF
+    # or for an arbitrary number of bytes. Binary decoding preserves UTF-8.
     try:
+        if stream is None:
+            stream = sys.stdin.buffer
+        stage("reader_ready")
         while True:
-            block = os.read(sys.stdin.fileno(), 4096)
-            if not block:
+            line = stream.readline(32769)
+            if not line:
+                stage("pipe_closed")
                 break
-            buffer += block
-            while b"\n" in buffer:
-                line, buffer = buffer.split(b"\n", 1)
-                if len(line) > 32768:
-                    continue
-                try:
-                    mailbox.put(request(json.loads(line)))
-                except (ValueError, TypeError, OverflowError):
-                    pass
-            if len(buffer) > 32768:
+            if len(line) > 32768 or not line.endswith(b"\n"):
+                stage("invalid_frame")
                 break
-    except OSError:
-        pass
+            try:
+                job = request(json.loads(line))
+                stage("request_received")
+                mailbox.put(job)
+            except (ValueError, TypeError, OverflowError):
+                stage("invalid_request")
+    except Exception as exc:
+        stage("reader_error")
+        log_error(exc)
     finally:
         mailbox.close()
 
 def play(audio):
-    winsound.PlaySound(audio, winsound.SND_MEMORY)
+    stage('playback_start')
+    winsound.PlaySound(audio, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+    stage('playback_done')
 
 def fallback(text, rate, volume):
+    stage('sapi_fallback')
     from win32com.client import Dispatch
     speaker = Dispatch("SAPI.SpVoice")
     speaker.Rate = rate
@@ -174,6 +201,7 @@ def fallback(text, rate, volume):
     speaker.Speak(text, 16)
 
 def log_error(exc):
+    stage('error_'+type(exc).__name__)
     try:
         (ROOT / "last-error.txt").write_text(type(exc).__name__, encoding="utf-8")
     except OSError:
@@ -220,6 +248,7 @@ def stream_job(job, synth, current, playback=play, on_fallback=fallback, on_erro
         return False
 
 def worker():
+    stage('worker_started')
     mailbox = Mailbox()
     reader = threading.Thread(target=read_commands, args=(mailbox,), daemon=True)
     reader.start()
@@ -228,16 +257,24 @@ def worker():
     while True:
         entry = mailbox.take(retention)
         if entry is None:
+            stage('worker_exit')
             return
         generation, job = entry
+        stage('job_started')
         retention = job["keepAlive"]
         if stream_job(job, synth, lambda: mailbox.current(generation)):
-            clear_error()
+            if mailbox.current(generation):
+                clear_error()
+                stage('job_done')
+            else:
+                stage('job_superseded')
 
 def main():
     if "--worker" in sys.argv:
         worker()
-        return
+        # A daemon may be blocked inside buffered readline. Exit explicitly
+        # after the main loop has completed rather than finalizing its lock.
+        os._exit(0)
     test = "--test" in sys.argv
     text = "Hello. I am Mob. You still have things to do." if test else os.environ.get("DW_TEXT", "")
     if not text.strip():

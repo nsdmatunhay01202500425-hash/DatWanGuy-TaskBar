@@ -6,10 +6,11 @@ import threading
 import types
 import unittest
 
-sys.modules.setdefault("winsound", types.SimpleNamespace(PlaySound=lambda *a: None, SND_MEMORY=4))
+sys.modules.setdefault("winsound", types.SimpleNamespace(PlaySound=lambda *a: None, SND_MEMORY=4, SND_NODEFAULT=2))
 spec = importlib.util.spec_from_file_location("voice_worker", Path(__file__).resolve().parents[1] / "voice" / "speak.py")
 voice = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(voice)
+voice.stage = lambda event: None  # unit tests do not write runtime status files
 
 class VoiceTests(unittest.TestCase):
     def test_chunk_limits_and_words(self):
@@ -39,6 +40,29 @@ class VoiceTests(unittest.TestCase):
         self.assertIsNone(box.take(0))
         box.put("late")
         self.assertIsNone(box.take(0))
+
+    def test_reader_receives_message_before_eof(self):
+        ready = threading.Event()
+        stop = threading.Event()
+        class Pipe:
+            count = 0
+            def readline(self, size):
+                self.count += 1
+                if self.count == 1:
+                    return b'{"text":"Hello."}\n'
+                ready.set()
+                stop.wait(2)
+                return b""
+        box = voice.Mailbox()
+        reader = threading.Thread(target=voice.read_commands, args=(box, Pipe()))
+        reader.start()
+        try:
+            self.assertTrue(ready.wait(2))
+            self.assertEqual(box.take(0)[1]["text"], "Hello.")
+        finally:
+            stop.set()
+            reader.join(2)
+        self.assertFalse(reader.is_alive())
 
     def test_validation(self):
         job = voice.request({"text": " Hi ", "rate": 99, "volume": -5, "keepAlive": 0})

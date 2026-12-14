@@ -46,13 +46,17 @@ fn stop(rt:&Runtime)->Result<(),String>{if let Some(mut p)=rt.speech.lock().map_
    let root=std::path::PathBuf::from(local).join("DatWanGuy").join("voice");
    let python=root.join("venv").join("Scripts").join("python.exe");
    if python.is_file() && root.join("kokoro-v1.0.int8.onnx").is_file() && root.join("voices-v1.0.bin").is_file(){
-    // Embed the matching worker source, so a previously installed helper cannot
-    // accidentally be launched in the old one-shot mode. No model reinstall needed.
-    if let Ok(mut child)=Command::new(python).args(["-I","-u","-c",include_str!("../../voice/speak.py"),"--worker"])
+    // Write the embedded source as a normal script, avoiding Windows multiline
+    // command-line quoting and preserving the installed legacy test helper.
+    let helper=root.join("worker.py");
+    if let Err(e)=fs::write(&helper,include_str!("../../voice/speak.py")){return Err(format!("Cannot write Kokoro worker: {}",e))}
+    let _=fs::write(root.join("worker-status.txt"),"Rust launching worker\n");
+    if let Ok(mut child)=Command::new(python).args(["-I","-u"]).arg(&helper).arg("--worker")
        .env("DW_VOICE_ROOT",&root).env("ONNX_PROVIDER","CPUExecutionProvider")
        .creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn(){
       if send(&mut child){*slot=Some(SpeechProcess{child,last_request:std::time::Instant::now(),retention:ttl});return Ok(())}
       let _=child.kill();let _=child.wait();
+      let _=fs::write(root.join("worker-status.txt"),"Rust could not send initial speech request\n");
     }
    }
   }
