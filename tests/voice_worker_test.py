@@ -59,6 +59,7 @@ class VoiceTests(unittest.TestCase):
                 return text
         def playback(audio):
             spoken.append(audio)
+            started.set()
             if audio == "First sentence." and not next_generated.wait(2):
                 raise AssertionError("second chunk not generated during playback")
         ok = voice.stream_job(voice.request({"text":"First sentence. Second sentence."}),
