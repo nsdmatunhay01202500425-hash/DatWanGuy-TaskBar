@@ -29,7 +29,7 @@ def chunks(text):
     """Keep early audio short; split longer sentences on word boundaries."""
     output = []
     for sentence in re.split(r"(?<=[.!?])\s+|\n+", text.strip()):
-        rest = sentence.strip()
+        rest = " ".join(sentence.split())
         while rest:
             limit = 100 if not output else 180
             part = textwrap.wrap(rest, width=limit, break_long_words=True, break_on_hyphens=False,
